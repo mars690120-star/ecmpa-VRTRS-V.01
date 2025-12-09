@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>疫苗冰箱溫度監控記錄表</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Chart.js Annotation Plugin -->
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@2.1.0/dist/chartjs-plugin-annotation.min.js"></script>
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        /* --- 列印核心設定 --- */
+        @media print {
+            @page {
+                size: auto;
+                margin: 5mm;
+            }
+            body {
+                background-color: white !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+                font-size: 10pt;
+                height: 100%;
+                overflow: visible !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            .print-only {
+                display: block !important;
+            }
+            
+            /* 隱藏裝飾 */
+            .shadow, .shadow-md, .shadow-lg {
+                box-shadow: none !important;
+            }
+            .rounded-lg {
+                border-radius: 0 !important;
+                border: none !important;
+            }
+            
+            /* --- 模式 A: 月報表 (直式) --- */
+            /* 隱藏圖表，顯示表格 */
+            body.print-mode-table .chart-section { 
+                display: none !important; 
+            }
+            body.print-mode-table .table-section { 
+                display: block !important; 
+                width: 100%; 
+            }
+
+            /* --- 模式 B: 趨勢圖 (橫式) --- */
+            /* 隱藏表格，顯示圖表 */
+            body.print-mode-chart .table-section { 
+                display: none !important; 
+            }
+            /* 強制圖表區塊滿版 */
+            body.print-mode-chart .chart-section { 
+                display: block !important; 
+                width: 100% !important; 
+                height: 100vh !important; /* 滿高 */
+                page-break-inside: avoid;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            /* 強制 Canvas 大小 */
+            body.print-mode-chart #chartContainer { 
+                height: 160mm !important; /* 約 A4 橫向高度 */
+                width: 100% !important;
+            }
+        }
+        
+        .print-only { display: none; }
+
+        /* 輸入框樣式 */
+        input[type="number"] {
+            width: 100%;
+            padding: 4px;
+            border: 1px solid #d1d5db;
+            border-radius: 4px;
+            text-align: center;
+        }
+        input[type="text"] {
+            width: 100%;
+            padding: 4px;
+            border: 1px solid #d1d5db;
+            border-radius: 4px;
+        }
+        input:focus, select:focus {
+            outline: 2px solid #3b82f6;
+            border-color: transparent;
+        }
+        
+        input[type="month"], select { cursor: pointer; }
+
+        /* Modal 樣式 */
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 999;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.5);
+            align-items: center;
+            justify-content: center;
+        }
+        .modal-content {
+            background-color: #fefefe;
+            padding: 24px;
+            border-radius: 12px;
+            width: 90%;
+            max-width: 400px;
+            text-align: center;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+        }
+    </style>
+    <!-- 動態 CSS 區塊，用於切換直橫印 -->
+    <style id="page-style"></style>
+</head>
+<body class="bg-gray-100 text-gray-800 font-sans">
+
+    <!-- 頂部導航列 -->
+    <div class="bg-teal-700 text-white p-4 shadow-md no-print sticky top-0 z-50">
+        <div class="container mx-auto flex justify-between items-center flex-wrap gap-2">
+            <h1 class="text-xl font-bold"><i class="fa-solid fa-temperature-half mr-2"></i>疫苗冰箱溫度監控系統</h1>
+            <div class="flex gap-2 text-sm">
+                <!-- 檔案備份區 -->
+                <div class="bg-teal-800 p-1 rounded flex gap-1 border border-teal-600">
+                    <button onclick="exportData()" class="bg-teal-600 hover:bg-teal-500 px-3 py-1.5 rounded transition" title="下載備份">
+                        <i class="fa-solid fa-download"></i> 匯出
+                    </button>
+                    <button onclick="document.getElementById('importFile').click()" class="bg-teal-600 hover:bg-teal-500 px-3 py-1.5 rounded transition" title="還原備份">
+                        <i class="fa-solid fa-upload"></i> 匯入
+                    </button>
+                    <input type="file" id="importFile" accept=".json" class="hidden" onchange="importData(this)">
+                </div>
+
+                <!-- 功能按鈕區 -->
+                <button onclick="saveData(true)" class="bg-blue-600 hover:bg-blue-500 px-3 py-1.5 rounded transition shadow border border-blue-400">
+                    <i class="fa-solid fa-floppy-disk"></i> 暫存
+                </button>
+                <button onclick="showPrintModal()" class="bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 rounded transition shadow border border-indigo-400">
+                    <i class="fa-solid fa-print"></i> 列印
+                </button>
+                <button onclick="clearData()" class="bg-red-600 hover:bg-red-500 px-3 py-1.5 rounded transition shadow border border-red-400">
+                    <i class="fa-solid fa-trash-can"></i> 清除
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="container mx-auto p-4 max-w-7xl">
+        
+        <!-- 控制與日期選擇區 -->
+        <div class="bg-white p-6 rounded-lg shadow mb-6 no-print border-l-4 border-teal-500">
+            <div class="flex flex-wrap items-end gap-6">
+                <div>
+                    <label class="block text-sm font-bold mb-1 text-gray-600"><i class="fa-regular fa-calendar mr-1"></i>1. 選擇月份</label>
+                    <!-- 點擊文字框強制觸發 showPicker，相容性更高 -->
+                    <input type="month" id="monthPicker" class="border p-2 rounded w-48 shadow-sm cursor-pointer hover:bg-gray-50 transition" 
+                           onclick="try{this.showPicker()}catch(e){}" onchange="changeMonth()">
+                </div>
+                <div>
+                    <label class="block text-sm font-bold mb-1 text-gray-600"><i class="fa-regular fa-clock mr-1"></i>2. 選擇日期 (輸入數據)</label>
+                    <select id="dayPicker" class="border p-2 rounded w-32 shadow-sm cursor-pointer hover:bg-gray-50 transition" onchange="loadDayData()">
+                        <!-- JS 動態生成 -->
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <!-- 每日數據輸入區 -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6 no-print">
+            <!-- 上午輸入 -->
+            <div class="bg-white p-6 rounded-lg shadow border-l-4 border-blue-500">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="text-lg font-bold text-blue-700">☀️ 上午 (AM) 溫度記錄</h3>
+                    <div class="flex items-center gap-2">
+                        <label class="text-sm font-bold">簽名:</label>
+                        <input type="text" id="am-sig" class="border p-1 rounded w-24 text-sm bg-blue-50 focus:bg-white" placeholder="人員簽名" onchange="saveData(false)">
+                    </div>
+                </div>
+                <table class="w-full text-sm">
+                    <thead>
+                        <tr class="bg-gray-50 text-gray-600">
+                            <th class="p-2 text-left">層數</th>
+                            <th class="p-2">最高溫 (Max)</th>
+                            <th class="p-2">最低溫 (Min)</th>
+                            <th class="p-2">當下溫 (Cur)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="am-tbody"></tbody>
+                    <tfoot class="bg-blue-50 font-bold border-t-2 border-blue-100">
+                        <tr>
+                            <td class="p-2">最終參考</td>
+                            <td class="p-2 text-center text-red-600 text-lg" id="am-final-max">-</td>
+                            <td class="p-2 text-center text-blue-600 text-lg" id="am-final-min">-</td>
+                            <td class="p-2 text-center text-green-600 text-lg" id="am-final-avg">-</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+
+            <!-- 下午輸入 -->
+            <div class="bg-white p-6 rounded-lg shadow border-l-4 border-orange-500">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="text-lg font-bold text-orange-700">🌙 下午 (PM) 溫度記錄</h3>
+                    <div class="flex items-center gap-2">
+                        <label class="text-sm font-bold">簽名:</label>
+                        <input type="text" id="pm-sig" class="border p-1 rounded w-24 text-sm bg-orange-50 focus:bg-white" placeholder="人員簽名" onchange="saveData(false)">
+                    </div>
+                </div>
+                <table class="w-full text-sm">
+                    <thead>
+                        <tr class="bg-gray-50 text-gray-600">
+                            <th class="p-2 text-left">層數</th>
+                            <th class="p-2">最高溫 (Max)</th>
+                            <th class="p-2">最低溫 (Min)</th>
+                            <th class="p-2">當下溫 (Cur)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pm-tbody"></tbody>
+                    <tfoot class="bg-orange-50 font-bold border-t-2 border-orange-100">
+                        <tr>
+                            <td class="p-2">最終參考</td>
+                            <td class="p-2 text-center text-red-600 text-lg" id="pm-final-max">-</td>
+                            <td class="p-2 text-center text-blue-600 text-lg" id="pm-final-min">-</td>
+                            <td class="p-2 text-center text-green-600 text-lg" id="pm-final-avg">-</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+
+        <!-- 列印用共用標題 -->
+        <div class="print-only text-center mb-4">
+            <h2 class="text-2xl font-bold">藥劑科疫苗冰箱溫度監測記錄表</h2>
+            <p class="text-lg mt-1 font-semibold">月份: <span id="printMonthLabel"></span></p>
+            <div class="flex justify-between text-xs text-gray-600 mt-2 px-4 border-b pb-2">
+                <span>標準範圍：2°C ~ 8°C</span>
+                <span>警示線：藍色 2°C / 紅色 8°C</span>
+            </div>
+        </div>
+
+        <!-- 圖表區 (chart-section) -->
+        <div class="bg-white p-4 rounded-lg shadow mb-6 break-inside-avoid border border-gray-200 chart-section">
+            <h3 class="text-lg font-bold mb-2 text-gray-700 no-print">
+                <i class="fa-solid fa-chart-line mr-2"></i>溫度趨勢圖 (-2°C ~ 12°C)
+            </h3>
+            <div id="chartContainer" style="position: relative; height: 350px; width: 100%;">
+                <canvas id="tempChart"></canvas>
+            </div>
+        </div>
+
+        <!-- 月報表總覽區 (table-section) -->
+        <div class="bg-white p-6 rounded-lg shadow page-break border border-gray-200 table-section">
+            <h3 class="text-lg font-bold mb-4 no-print" id="summaryTitle">月報表總覽</h3>
+            <div class="overflow-x-auto">
+                <table class="w-full border-collapse border border-gray-300 text-sm text-center">
+                    <thead>
+                        <tr class="bg-gray-200">
+                            <th rowspan="2" class="border border-gray-400 p-1 w-10">日期</th>
+                            <th colspan="3" class="border border-gray-400 p-1 bg-blue-100">上午 (AM)</th>
+                            <th colspan="3" class="border border-gray-400 p-1 bg-orange-100">下午 (PM)</th>
+                            <th colspan="2" class="border border-gray-400 p-1 bg-gray-100">記錄人員</th>
+                            <th rowspan="2" class="border border-gray-400 p-1 w-20">備註</th>
+                        </tr>
+                        <tr class="bg-gray-100 font-semibold text-xs">
+                            <th class="border border-gray-400 p-1 w-10">最高</th>
+                            <th class="border border-gray-400 p-1 w-10">最低</th>
+                            <th class="border border-gray-400 p-1 w-10">當下</th>
+                            <th class="border border-gray-400 p-1 w-10">最高</th>
+                            <th class="border border-gray-400 p-1 w-10">最低</th>
+                            <th class="border border-gray-400 p-1 w-10">當下</th>
+                            <th class="border border-gray-400 p-1 w-16">上午</th>
+                            <th class="border border-gray-400 p-1 w-16">下午</th>
+                        </tr>
+                    </thead>
+                    <tbody id="monthlySummaryBody"></tbody>
+                </table>
+            </div>
+            
+            <div class="print-only mt-6 flex justify-between px-10 text-sm font-bold">
+                <div>管理藥師簽章: _________________</div>
+                <div>主任簽章: _________________</div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 列印選項 Modal -->
+    <div id="printModal" class="modal">
+        <div class="modal-content">
+            <h2 class="text-xl font-bold mb-4 text-gray-800">請選擇列印模式</h2>
+            <div class="flex flex-col gap-3">
+                <button onclick="printReport('table', this)" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-4 rounded-lg flex items-center justify-center gap-3 shadow transition transform active:scale-95">
+                    <i class="fa-solid fa-table text-xl"></i>
+                    <div class="text-left">
+                        <div class="font-bold text-lg">月報表總覽</div>
+                        <div class="text-xs opacity-80">A4 直式 (Portrait) - 僅表格</div>
+                    </div>
+                </button>
+                <button onclick="printReport('chart', this)" class="bg-teal-600 hover:bg-teal-500 text-white px-4 py-4 rounded-lg flex items-center justify-center gap-3 shadow transition transform active:scale-95">
+                    <i class="fa-solid fa-chart-line text-xl"></i>
+                    <div class="text-left">
+                        <div class="font-bold text-lg">溫度趨勢圖</div>
+                        <div class="text-xs opacity-80">A4 橫式 (Landscape) - 僅圖表</div>
+                    </div>
+                </button>
+            </div>
+            <button onclick="closePrintModal()" class="mt-6 text-gray-500 hover:text-gray-800 underline text-sm">取消</button>
+        </div>
+    </div>
+
+    <script>
+        let currentYear, currentMonth;
+        let chartInstance = null;
+        const storageKey = "vaccine_fridge_data_universal"; 
+
+        document.addEventListener('DOMContentLoaded', () => {
+            try {
+                migrateOldData(); // 遷移舊資料
+                
+                const today = new Date();
+                const year = today.getFullYear();
+                const month = String(today.getMonth() + 1).padStart(2, '0');
+                
+                const monthPicker = document.getElementById('monthPicker');
+                if(monthPicker) {
+                    monthPicker.value = `${year}-${month}`;
+                }
+                
+                initInputTables();
+                changeMonth();
+            } catch (e) {
+                console.error("Init Error:", e);
+                alert("系統初始化錯誤，請重新整理頁面。");
+            }
+        });
+
+        // 1. 列印核心邏輯 (修復版)
+        function showPrintModal() { 
+            document.getElementById('printModal').style.display = "flex"; 
+        }
+        
+        function closePrintModal() { 
+            document.getElementById('printModal').style.display = "none"; 
+        }
+
+        function printReport(type, btnElement) {
+            // 提供視覺回饋
+            const originalText = btnElement.innerHTML;
+            btnElement.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 準備中...';
+            
+            // 延遲極短時間讓UI更新，隨即執行列印設定
+            setTimeout(() => {
+                try {
+                    closePrintModal();
+                    
+                    // 復原按鈕文字(為了下次開啟)
+                    btnElement.innerHTML = originalText;
+
+                    const body = document.body;
+                    const style = document.getElementById('page-style');
+                    
+                    // 清除舊狀態
+                    body.classList.remove('print-mode-table', 'print-mode-chart');
+
+                    if (type === 'table') {
+                        body.classList.add('print-mode-table');
+                        style.innerHTML = '@page { size: portrait; margin: 10mm; }';
+                        // 立即列印
+                        window.print();
+                    } 
+                    else if (type === 'chart') {
+                        body.classList.add('print-mode-chart');
+                        style.innerHTML = '@page { size: landscape; margin: 5mm; }';
+                        
+                        // 強制圖表重繪以適應列印版面
+                        if (chartInstance) {
+                            chartInstance.resize();
+                        }
+                        
+                        // 給 Canvas 一點點時間重繪 (50ms)，避免長時間延遲被瀏覽器阻擋
+                        setTimeout(() => {
+                            window.print();
+                        }, 50);
+                    }
+                } catch (e) {
+                    alert("列印功能發生錯誤: " + e.message);
+                    btnElement.innerHTML = originalText;
+                }
+            }, 50);
+        }
+
+        // 2. 資料處理邏輯
+        function migrateOldData() {
+            if (!localStorage.getItem(storageKey)) {
+                const v3Data = localStorage.getItem("vaccine_fridge_data_v3");
+                const v2Data = localStorage.getItem("vaccine_fridge_data_v2");
+                if (v3Data) localStorage.setItem(storageKey, v3Data);
+                else if (v2Data) localStorage.setItem(storageKey, v2Data);
+            }
+        }
+
+        function initInputTables() {
+            const layers = 5;
+            const amBody = document.getElementById('am-tbody');
+            const pmBody = document.getElementById('pm-tbody');
+            let amHtml = '', pmHtml = '';
+            for (let i = 1; i <= layers; i++) {
+                amHtml += `
+                    <tr>
+                        <td class="p-2 font-semibold text-gray-700">第 ${i} 層</td>
+                        <td class="p-1"><input type="number" step="0.1" class="am-max bg-gray-50 focus:bg-white" data-layer="${i}" onchange="calculateDailySummary('am')"></td>
+                        <td class="p-1"><input type="number" step="0.1" class="am-min bg-gray-50 focus:bg-white" data-layer="${i}" onchange="calculateDailySummary('am')"></td>
+                        <td class="p-1"><input type="number" step="0.1" class="am-cur bg-gray-50 focus:bg-white" data-layer="${i}" onchange="calculateDailySummary('am')"></td>
+                    </tr>`;
+                pmHtml += `
+                    <tr>
+                        <td class="p-2 font-semibold text-gray-700">第 ${i} 層</td>
+                        <td class="p-1"><input type="number" step="0.1" class="pm-max bg-gray-50 focus:bg-white" data-layer="${i}" onchange="calculateDailySummary('pm')"></td>
+                        <td class="p-1"><input type="number" step="0.1" class="pm-min bg-gray-50 focus:bg-white" data-layer="${i}" onchange="calculateDailySummary('pm')"></td>
+                        <td class="p-1"><input type="number" step="0.1" class="pm-cur bg-gray-50 focus:bg-white" data-layer="${i}" onchange="calculateDailySummary('pm')"></td>
+                    </tr>`;
+            }
+            amBody.innerHTML = amHtml;
+            pmBody.innerHTML = pmHtml;
+        }
+
+        function changeMonth() {
+            const picker = document.getElementById('monthPicker').value;
+            if (!picker) return;
+            [currentYear, currentMonth] = picker.split('-').map(Number);
+            
+            document.getElementById('printMonthLabel').textContent = `${currentYear} 年 ${currentMonth} 月`;
+            document.getElementById('summaryTitle').textContent = `${currentYear} 年 ${currentMonth} 月  月報表總覽`;
+
+            const daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
+            const dayPicker = document.getElementById('dayPicker');
+            dayPicker.innerHTML = '';
+            
+            const today = new Date();
+            let defaultDay = 1;
+            if(today.getFullYear() === currentYear && (today.getMonth()+1) === currentMonth) {
+                defaultDay = today.getDate();
+            }
+
+            for (let i = 1; i <= daysInMonth; i++) {
+                const option = document.createElement('option');
+                option.value = i;
+                option.text = `${i} 日`;
+                if(i === defaultDay) option.selected = true;
+                dayPicker.appendChild(option);
+            }
+            loadDayData(); 
+            updateMonthlyReport(); 
+            updateChart(); 
+        }
+
+        function loadDayData() {
+            const day = document.getElementById('dayPicker').value;
+            const monthKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+            const fullData = JSON.parse(localStorage.getItem(storageKey)) || {};
+            
+            document.querySelectorAll('input[type="number"]').forEach(input => input.value = '');
+            document.getElementById('am-sig').value = '';
+            document.getElementById('pm-sig').value = '';
+            
+            if (fullData[monthKey] && fullData[monthKey][day]) {
+                const data = fullData[monthKey][day];
+                if (data.am && data.am.layers) {
+                    data.am.layers.forEach(layer => {
+                        const row = document.querySelector(`.am-max[data-layer="${layer.id}"]`)?.closest('tr');
+                        if(row) {
+                            row.querySelector('.am-max').value = layer.max;
+                            row.querySelector('.am-min').value = layer.min;
+                            row.querySelector('.am-cur').value = layer.cur;
+                        }
+                    });
+                    document.getElementById('am-sig').value = data.am.sig || '';
+                }
+                if (data.pm && data.pm.layers) {
+                    data.pm.layers.forEach(layer => {
+                        const row = document.querySelector(`.pm-max[data-layer="${layer.id}"]`)?.closest('tr');
+                        if(row) {
+                            row.querySelector('.pm-max').value = layer.max;
+                            row.querySelector('.pm-min').value = layer.min;
+                            row.querySelector('.pm-cur').value = layer.cur;
+                        }
+                    });
+                    document.getElementById('pm-sig').value = data.pm.sig || '';
+                }
+            }
+            calculateDailySummary('am', false);
+            calculateDailySummary('pm', false);
+        }
+
+        function calculateDailySummary(period, autoSave = true) {
+            const maxInputs = Array.from(document.querySelectorAll(`.${period}-max`));
+            const minInputs = Array.from(document.querySelectorAll(`.${period}-min`));
+            const curInputs = Array.from(document.querySelectorAll(`.${period}-cur`));
+            const maxVals = maxInputs.map(i => parseFloat(i.value)).filter(v => !isNaN(v));
+            const minVals = minInputs.map(i => parseFloat(i.value)).filter(v => !isNaN(v));
+            const curVals = curInputs.map(i => parseFloat(i.value)).filter(v => !isNaN(v));
+
+            let finalMax = maxVals.length ? Math.max(...maxVals) : '-';
+            let finalMin = minVals.length ? Math.min(...minVals) : '-';
+            let finalAvg = curVals.length ? (curVals.reduce((a, b) => a + b, 0) / curVals.length).toFixed(1) : '-';
+
+            document.getElementById(`${period}-final-max`).textContent = finalMax;
+            document.getElementById(`${period}-final-min`).textContent = finalMin;
+            document.getElementById(`${period}-final-avg`).textContent = finalAvg;
+
+            if (autoSave) saveData(false);
+        }
+
+        function saveData(showFeedback = false) {
+            try {
+                const day = document.getElementById('dayPicker').value;
+                const monthKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+                
+                const fullData = JSON.parse(localStorage.getItem(storageKey)) || {};
+                if (!fullData[monthKey]) fullData[monthKey] = {};
+
+                const dailyData = {
+                    am: { ...getLayerData('am'), sig: document.getElementById('am-sig').value },
+                    pm: { ...getLayerData('pm'), sig: document.getElementById('pm-sig').value },
+                    summary: { am: getSummaryData('am'), pm: getSummaryData('pm') }
+                };
+
+                fullData[monthKey][day] = dailyData;
+                localStorage.setItem(storageKey, JSON.stringify(fullData));
+                
+                updateMonthlyReport();
+                updateChart();
+
+                if (showFeedback) alert(`✅ 資料已暫存！ (${currentMonth}/${day})`);
+            } catch (error) {
+                alert("❌ 儲存失敗。");
+            }
+        }
+
+        function getLayerData(period) {
+            const layers = [];
+            for(let i=1; i<=5; i++) {
+                const row = document.querySelector(`.${period}-max[data-layer="${i}"]`).closest('tr');
+                layers.push({
+                    id: i,
+                    max: row.querySelector(`.${period}-max`).value,
+                    min: row.querySelector(`.${period}-min`).value,
+                    cur: row.querySelector(`.${period}-cur`).value
+                });
+            }
+            return { layers };
+        }
+
+        function getSummaryData(period) {
+            const maxEl = document.getElementById(`${period}-final-max`).textContent;
+            const minEl = document.getElementById(`${period}-final-min`).textContent;
+            const avgEl = document.getElementById(`${period}-final-avg`).textContent;
+            return {
+                max: maxEl !== '-' ? parseFloat(maxEl) : null,
+                min: minEl !== '-' ? parseFloat(minEl) : null,
+                cur: avgEl !== '-' ? parseFloat(avgEl) : null
+            };
+        }
+
+        // 匯入/匯出
+        function exportData() {
+            const data = localStorage.getItem(storageKey);
+            if (!data) { alert("無資料可匯出！"); return; }
+            const blob = new Blob([data], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `疫苗溫度備份_${new Date().toISOString().slice(0, 10)}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        }
+
+        function importData(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const json = JSON.parse(e.target.result);
+                    if (typeof json === 'object') {
+                        if(confirm('匯入將覆蓋現有資料，確定嗎？')) {
+                            localStorage.setItem(storageKey, JSON.stringify(json));
+                            alert("匯入成功！");
+                            location.reload();
+                        }
+                    } else alert("檔案格式錯誤");
+                } catch (err) { alert("檔案解析失敗"); }
+            };
+            reader.readAsText(file);
+            input.value = ''; 
+        }
+
+        function clearData() {
+            if(confirm('確定清除本月資料？建議先備份。')) {
+                const monthKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+                const fullData = JSON.parse(localStorage.getItem(storageKey)) || {};
+                if (fullData[monthKey]) {
+                    delete fullData[monthKey];
+                    localStorage.setItem(storageKey, JSON.stringify(fullData));
+                    loadDayData();
+                    updateMonthlyReport();
+                    updateChart();
+                    alert('已清除。');
+                }
+            }
+        }
+
+        function updateMonthlyReport() {
+            const monthKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+            const fullData = JSON.parse(localStorage.getItem(storageKey)) || {};
+            const monthData = fullData[monthKey] || {};
+            const daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
+            const tbody = document.getElementById('monthlySummaryBody');
+            tbody.innerHTML = '';
+
+            for (let i = 1; i <= daysInMonth; i++) {
+                const dayData = monthData[i] || { summary: { am: {}, pm: {} }, am: {}, pm: {} };
+                const am = dayData.summary?.am || {};
+                const pm = dayData.summary?.pm || {};
+                const amSig = dayData.am?.sig || '';
+                const pmSig = dayData.pm?.sig || '';
+
+                const dateObj = new Date(currentYear, currentMonth - 1, i);
+                const isWeekend = (dateObj.getDay() === 0 || dateObj.getDay() === 6);
+
+                const row = `
+                    <tr class="${isWeekend ? 'bg-gray-100' : 'bg-white'} border-b border-gray-300">
+                        <td class="border-r border-gray-300 p-1 font-bold">${i}</td>
+                        <td class="border-r border-gray-300 p-1 ${getColor(am.max)}">${formatVal(am.max)}</td>
+                        <td class="border-r border-gray-300 p-1 ${getColor(am.min)}">${formatVal(am.min)}</td>
+                        <td class="border-r border-gray-300 p-1">${formatVal(am.cur)}</td>
+                        <td class="border-r border-gray-300 p-1 ${getColor(pm.max)}">${formatVal(pm.max)}</td>
+                        <td class="border-r border-gray-300 p-1 ${getColor(pm.min)}">${formatVal(pm.min)}</td>
+                        <td class="border-r border-gray-300 p-1">${formatVal(pm.cur)}</td>
+                        <td class="border-r border-gray-300 p-1 text-xs truncate max-w-[60px]">${amSig}</td>
+                        <td class="border-r border-gray-300 p-1 text-xs truncate max-w-[60px]">${pmSig}</td>
+                        <td class="border-r border-gray-300 p-1"></td>
+                    </tr>`;
+                tbody.innerHTML += row;
+            }
+        }
+
+        function formatVal(val) { return (val === null || val === undefined) ? '' : val; }
+        function getColor(val) {
+            if (val === null || val === undefined) return '';
+            if (val > 8) return 'text-red-600 font-bold';
+            if (val < 2) return 'text-blue-600 font-bold';
+            return '';
+        }
+
+        function updateChart() {
+            const ctx = document.getElementById('tempChart');
+            if(!ctx || typeof Chart === 'undefined') return;
+
+            const monthKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+            const fullData = JSON.parse(localStorage.getItem(storageKey)) || {};
+            const monthData = fullData[monthKey] || {};
+            const daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
+
+            const labels = [];
+            const dataMax = [], dataMin = [], dataCur = [];
+
+            for (let i = 1; i <= daysInMonth; i++) {
+                labels.push(`${i}日 AM`, `${i}日 PM`);
+                const d = monthData[i] || { summary: { am: {}, pm: {} } };
+                const am = d.summary?.am || {};
+                const pm = d.summary?.pm || {};
+                dataMax.push(am.max ?? null, pm.max ?? null);
+                dataMin.push(am.min ?? null, pm.min ?? null);
+                dataCur.push(am.cur ?? null, pm.cur ?? null);
+            }
+
+            if (chartInstance) chartInstance.destroy();
+
+            chartInstance = new Chart(ctx.getContext('2d'), {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        { label: '最高溫', data: dataMax, borderColor: '#ef4444', backgroundColor: '#ef444410', borderWidth: 1.5, tension: 0.1, pointRadius: 2, spanGaps: true },
+                        { label: '最低溫', data: dataMin, borderColor: '#3b82f6', backgroundColor: '#3b82f610', borderWidth: 1.5, tension: 0.1, pointRadius: 2, spanGaps: true },
+                        { label: '當下溫', data: dataCur, borderColor: '#10b981', backgroundColor: '#10b98110', borderWidth: 1.5, tension: 0.1, pointRadius: 2, spanGaps: true }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: { min: -2, max: 12, title: { display: true, text: '溫度 (°C)' } },
+                        x: { ticks: { autoSkip: false, maxRotation: 90, minRotation: 90, font: { size: 10 } } }
+                    },
+                    plugins: {
+                        annotation: {
+                            annotations: {
+                                line1: { type: 'line', yMin: 2, yMax: 2, borderColor: 'blue', borderWidth: 2, borderDash: [6, 6], label: { content: '2°C', display: true, backgroundColor: 'blue', color: 'white', font: {size: 10} } },
+                                line2: { type: 'line', yMin: 8, yMax: 8, borderColor: 'red', borderWidth: 2, borderDash: [6, 6], label: { content: '8°C', display: true, backgroundColor: 'red', color: 'white', font: {size: 10} } }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    </script>
+</body>
+</html>
